@@ -123,3 +123,7 @@ test-results/
 playwright-report/
 blob-report/
 playwright/.cache/
+
+# Temporary Geist font download and extraction
+geist-font-extract/
+geist-font-v1.9.2.zip

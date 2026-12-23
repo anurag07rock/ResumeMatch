@@ -1,4 +1,8 @@
+import asyncio
 import logging
+import sys
+from contextlib import asynccontextmanager
+from typing import AsyncGenerator
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
@@ -13,7 +17,7 @@ from app.core.config import settings
 from app.core.limiter import limiter
 from app.core.security import SecurityError
 from app.db.session import get_db
-from app.services.embedding_service import EmbeddingServiceError
+from app.services.embedding_service import EmbeddingServiceError, embedding_service
 from app.services.pdf_parser import (
     PDFCorruptedError,
     PDFEmptyTextError,
@@ -24,6 +28,30 @@ from app.services.pdf_parser import (
 )
 from app.services.scoring_engine import ScoringEngineError
 
+def configure_logging() -> None:
+    """
+    Configures application logging to stdout/stderr at INFO level without
+    clobbering existing handlers (e.g., pytest caplog or Uvicorn handlers)
+    and without logging secrets, tokens, passwords, or resume contents.
+    """
+    root_logger = logging.getLogger()
+    if not root_logger.handlers:
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+            stream=sys.stdout,
+        )
+    elif root_logger.level == logging.NOTSET or root_logger.level > logging.INFO:
+        root_logger.setLevel(logging.INFO)
+
+    for logger_name in ("resumematch", "resumematch.api", "app"):
+        app_logger = logging.getLogger(logger_name)
+        if app_logger.level == logging.NOTSET or app_logger.level > logging.INFO:
+            app_logger.setLevel(logging.INFO)
+        app_logger.propagate = True
+
+
+configure_logging()
 logger = logging.getLogger("resumematch.api")
 
 HTTP_STATUS_CODE_MAP = {
@@ -55,10 +83,41 @@ class DatabaseHealthResponse(BaseModel):
 
 from fastapi.middleware.cors import CORSMiddleware
 
+@asynccontextmanager
+async def lifespan(application: FastAPI) -> AsyncGenerator[None, None]:
+    """
+    FastAPI application lifespan manager.
+    Preloads the singleton EmbeddingService in a worker thread on startup so the
+    first matching request incurs zero model-loading latency, and aborts startup
+    if initialization fails.
+    """
+    logger.info("Starting up ResumeMatch API: initializing EmbeddingService...")
+    try:
+        await asyncio.to_thread(embedding_service.initialize)
+        application.state.embedding_service = embedding_service
+        logger.info(
+            "EmbeddingService initialized successfully (model=%s, dimension=%d)",
+            embedding_service.model_name,
+            embedding_service.expected_dimension,
+        )
+    except Exception as exc:
+        logger.error(
+            "Failed to initialize EmbeddingService during startup: %s",
+            str(exc),
+            exc_info=True,
+        )
+        raise
+
+    yield
+
+    logger.info("Shutting down ResumeMatch API.")
+
+
 app = FastAPI(
     title="ResumeMatch API",
     description="Explainable AI-Powered Resume-to-Job Matching Platform",
     version="0.1.0",
+    lifespan=lifespan,
 )
 
 # CORS configuration adhering to settings.BACKEND_CORS_ORIGINS
@@ -66,8 +125,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.BACKEND_CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept", "Origin", "X-Requested-With"],
 )
 
 # Attach SlowAPI limiter state

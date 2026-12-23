@@ -57,6 +57,55 @@ jobs:
           python -m pip install --upgrade pip
           pip install --extra-index-url https://download.pytorch.org/whl/cpu -r backend/requirements.txt
 
+      - name: Initialize PostgreSQL Test Database & Extensions
+        run: |
+          python -c "import sys, textwrap; exec(textwrap.dedent(sys.stdin.read()))" << 'EOF'
+          import asyncio
+          import os
+          import asyncpg
+
+          async def init():
+              user = os.environ.get("POSTGRES_USER", "resumematch_user")
+              password = os.environ.get("POSTGRES_PASSWORD", "resumematch_password")
+              server = os.environ.get("POSTGRES_SERVER", "localhost")
+              port = os.environ.get("POSTGRES_PORT", "5432")
+              primary_db = os.environ.get("POSTGRES_DB", "resumematch")
+              test_db = os.environ.get("POSTGRES_TEST_DB", "resumematch_test")
+
+              # 1. Connect to primary database and create test database if not exists
+              primary_url = f"postgresql://{user}:{password}@{server}:{port}/{primary_db}"
+              conn = await asyncpg.connect(primary_url)
+              try:
+                  await conn.execute('CREATE EXTENSION IF NOT EXISTS "uuid-ossp";')
+                  await conn.execute('CREATE EXTENSION IF NOT EXISTS "vector";')
+                  exists = await conn.fetchval(
+                      "SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname = $1);",
+                      test_db
+                  )
+                  if not exists:
+                      await conn.execute(f'CREATE DATABASE "{test_db}" OWNER "{user}";')
+              finally:
+                  await conn.close()
+
+              # 2. Connect to test database and ensure extensions are enabled
+              test_url = f"postgresql://{user}:{password}@{server}:{port}/{test_db}"
+              test_conn = await asyncpg.connect(test_url)
+              try:
+                  await test_conn.execute('CREATE EXTENSION IF NOT EXISTS "uuid-ossp";')
+                  await test_conn.execute('CREATE EXTENSION IF NOT EXISTS "vector";')
+              finally:
+                  await test_conn.close()
+
+          asyncio.run(init())
+          EOF
+        env:
+          POSTGRES_SERVER: localhost
+          POSTGRES_PORT: 5432
+          POSTGRES_USER: resumematch_user
+          POSTGRES_PASSWORD: resumematch_password
+          POSTGRES_DB: resumematch
+          POSTGRES_TEST_DB: resumematch_test
+
       - name: Run Database Migrations (Primary DB)
         run: |
           alembic upgrade head
@@ -69,12 +118,25 @@ jobs:
           POSTGRES_PASSWORD: resumematch_password
           POSTGRES_DB: resumematch
 
+      - name: Run Database Migrations (Test DB)
+        run: |
+          alembic upgrade head
+        env:
+          DATABASE_PROFILE: postgres_pgvector
+          DATABASE_URL: postgresql+asyncpg://resumematch_user:resumematch_password@localhost:5432/resumematch_test
+          POSTGRES_SERVER: localhost
+          POSTGRES_PORT: 5432
+          POSTGRES_USER: resumematch_user
+          POSTGRES_PASSWORD: resumematch_password
+          POSTGRES_DB: resumematch_test
+
       - name: Run Full Backend Pytest Suite
         run: |
           python -m pytest backend/tests -v
         env:
           DATABASE_PROFILE: postgres_pgvector
           DATABASE_URL: postgresql+asyncpg://resumematch_user:resumematch_password@localhost:5432/resumematch
+          TEST_DATABASE_URL: postgresql+asyncpg://resumematch_user:resumematch_password@localhost:5432/resumematch_test
           POSTGRES_SERVER: localhost
           POSTGRES_PORT: 5432
           POSTGRES_USER: resumematch_user
@@ -226,9 +288,9 @@ jobs:
           ENVIRONMENT: development
           PYTHONPATH: backend
 
-      - name: Wait for Backend Health Check
+      - name: Wait for Backend & Database Health Check
         run: |
-          timeout 30 bash -c 'until curl -sf http://localhost:8000/health; do sleep 1; done'
+          timeout 30 bash -c 'until curl -sf http://localhost:8000/health && curl -sf http://localhost:8000/health/db; do sleep 1; done'
 
       - name: Set up Node.js 20
         uses: actions/setup-node@v4

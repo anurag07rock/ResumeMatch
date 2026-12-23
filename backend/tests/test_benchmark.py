@@ -15,7 +15,11 @@ Validates:
 10. Safeguard: Every generated chunk contributes to final embedding vector.
 """
 
+import json
 import math
+import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import List
 
@@ -392,3 +396,40 @@ def test_safeguard_every_chunk_contributes_to_final_embedding():
     assert not np.allclose(vec_base, vec_head, atol=1e-3)
     assert not np.allclose(vec_base, vec_mid, atol=1e-3)
     assert not np.allclose(vec_base, vec_tail, atol=1e-3)
+
+
+def test_deterministic_mock_embedding_stable_across_processes():
+    """
+    Regression test: Verify that create_deterministic_embedding_service() produces
+    identical 384-d embeddings across independent Python processes with distinct
+    PYTHONHASHSEED values.
+    """
+    sample_text = (
+        "Senior Python Backend Engineer with FastAPI, PostgreSQL, pgvector, "
+        "Docker, and Kubernetes experience."
+    )
+    backend_root = str(Path(__file__).resolve().parents[1])
+    script = (
+        "import json, sys; "
+        "from app.evaluation.benchmark import create_deterministic_embedding_service; "
+        "svc = create_deterministic_embedding_service(); "
+        "res = svc.embed_text(sys.argv[1]); "
+        "print(json.dumps(res.embedding))"
+    )
+
+    outputs: list[list[float]] = []
+    for hash_seed in ("1", "42"):
+        env = os.environ.copy()
+        env["PYTHONHASHSEED"] = hash_seed
+        proc = subprocess.run(
+            [sys.executable, "-c", script, sample_text],
+            cwd=backend_root,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        outputs.append(json.loads(proc.stdout.strip()))
+
+    assert len(outputs[0]) == 384
+    assert outputs[0] == outputs[1]

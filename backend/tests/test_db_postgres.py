@@ -59,11 +59,18 @@ async def _ensure_test_database_provisioned():
     import asyncpg
 
     # Connect to maintenance db to check/create test db if absent
-    maint_url = (
-        f"postgresql://{settings.POSTGRES_USER}:{settings.POSTGRES_PASSWORD}"
-        f"@{settings.POSTGRES_SERVER}:{settings.POSTGRES_PORT}/postgres"
-    )
-    conn = await asyncpg.connect(maint_url)
+    try:
+        maint_url = (
+            f"postgresql://{settings.POSTGRES_USER}:{settings.POSTGRES_PASSWORD}"
+            f"@{settings.POSTGRES_SERVER}:{settings.POSTGRES_PORT}/postgres"
+        )
+        conn = await asyncpg.connect(maint_url)
+    except Exception:
+        maint_url = (
+            f"postgresql://{settings.POSTGRES_USER}:{settings.POSTGRES_PASSWORD}"
+            f"@{settings.POSTGRES_SERVER}:{settings.POSTGRES_PORT}/{settings.POSTGRES_DB}"
+        )
+        conn = await asyncpg.connect(maint_url)
     try:
         exists = await conn.fetchval(
             "SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname = $1);",

@@ -16,6 +16,7 @@ AGENTS.md, docs/AI_ML_ARCHITECTURE.md, and docs/TESTING.md:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import math
@@ -94,10 +95,32 @@ class BenchmarkMockTokenizer:
 class BenchmarkMockTransformer:
     """Deterministic mock SentenceTransformer returning unit-normalized 384-d vectors."""
 
-    def __init__(self, dimension: int = 384, max_seq_length: int = 256):
+    def __init__(self, dimension: int = 384, max_seq_length: int = 256, sparsity_k: int = 24):
         self.dimension = dimension
         self.max_seq_length = max_seq_length
+        self.sparsity_k = sparsity_k
         self.tokenizer = BenchmarkMockTokenizer()
+
+    def _project_token(self, token: str) -> np.ndarray:
+        """
+        Deterministically projects a token into a unit-normalized sparse vector
+        with `sparsity_k` active coordinates out of `self.dimension`.
+        """
+        seed = int.from_bytes(
+            hashlib.sha256(token.encode("utf-8")).digest()[:4],
+            byteorder="big",
+        )
+        rng = np.random.RandomState(seed)
+        k = min(self.sparsity_k, self.dimension)
+        indices = rng.choice(self.dimension, size=k, replace=False)
+        values = rng.randn(k).astype(np.float32)
+
+        vec = np.zeros(self.dimension, dtype=np.float32)
+        vec[indices] = values
+        norm = np.linalg.norm(vec)
+        if norm > 0:
+            vec /= norm
+        return vec
 
     def encode(
         self,
@@ -130,22 +153,14 @@ class BenchmarkMockTransformer:
                     pass
 
                 for w in words:
-                    seed = abs(hash(w)) % (2**32)
-                    rng = np.random.RandomState(seed)
-                    w_vec = rng.randn(self.dimension).astype(np.float32)
-                    w_norm = np.linalg.norm(w_vec)
-                    if w_norm > 0:
-                        weight = 4.0 if w in sk_set else 1.0
-                        raw += (w_vec / w_norm) * weight
+                    w_vec = self._project_token(w)
+                    weight = 4.0 if w in sk_set else 1.0
+                    raw += w_vec * weight
 
-                # Add direct projection for canonical skills
-                for sk in sk_set:
-                    seed_sk = abs(hash(sk)) % (2**32)
-                    rng_sk = np.random.RandomState(seed_sk)
-                    sk_vec = rng_sk.randn(self.dimension).astype(np.float32)
-                    sk_norm = np.linalg.norm(sk_vec)
-                    if sk_norm > 0:
-                        raw += (sk_vec / sk_norm) * 5.0
+                # Add direct projection for canonical skills in deterministic order
+                for sk in sorted(sk_set):
+                    sk_vec = self._project_token(sk)
+                    raw += sk_vec * 5.0
 
             if normalize_embeddings:
                 norm = np.linalg.norm(raw)

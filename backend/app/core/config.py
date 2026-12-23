@@ -233,6 +233,11 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "Production networking violation: BACKEND_CORS_ORIGINS cannot be empty in production."
                 )
+            for origin in self.BACKEND_CORS_ORIGINS:
+                if not origin.startswith("https://"):
+                    raise ValueError(
+                        "Production networking violation: All BACKEND_CORS_ORIGINS must use 'https://' in production."
+                    )
 
         return self
 

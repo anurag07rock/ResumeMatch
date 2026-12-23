@@ -1,16 +1,28 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { AuthProvider } from "../lib/auth-context";
+import localFont from "next/font/local";
 
-const geistSans = Geist({
+// Self‑hosted Geist fonts – source files are placed in src/app/fonts/.
+// The variable names match the CSS custom properties used in globals.css.
+const geistSans = localFont({
+  src: [
+    { path: "./fonts/Geist-Regular.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/Geist-Medium.woff2", weight: "500" },
+    { path: "./fonts/Geist-Bold.woff2", weight: "700" },
+  ],
   variable: "--font-geist-sans",
-  subsets: ["latin"],
+  display: "swap",
 });
 
-const geistMono = Geist_Mono({
+const geistMono = localFont({
+  src: [
+    { path: "./fonts/GeistMono-Regular.woff2", weight: "400" },
+    { path: "./fonts/GeistMono-Medium.woff2", weight: "500" },
+    { path: "./fonts/GeistMono-Bold.woff2", weight: "700" },
+  ],
   variable: "--font-geist-mono",
-  subsets: ["latin"],
+  display: "swap",
 });
 
 export const metadata: Metadata = {

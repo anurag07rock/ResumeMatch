@@ -230,6 +230,38 @@ class TestProductionConfigValidation:
                 _env_file=None,
             )
 
+    def test_production_rejects_http_cors_origin(self):
+        with pytest.raises(ValidationError, match="must use 'https://' in production"):
+            Settings(
+                ENVIRONMENT="production",
+                SECRET_KEY="a" * 32,
+                POSTGRES_PASSWORD="a-very-strong-production-db-password-1234",
+                BACKEND_CORS_ORIGINS=["http://app.resumematch.ai"],
+                _env_file=None,
+            )
+
+    def test_production_rejects_empty_cors_origins(self):
+        with pytest.raises(ValidationError, match="BACKEND_CORS_ORIGINS cannot be empty in production"):
+            Settings(
+                ENVIRONMENT="production",
+                SECRET_KEY="a" * 32,
+                POSTGRES_PASSWORD="a-very-strong-production-db-password-1234",
+                BACKEND_CORS_ORIGINS=[],
+                _env_file=None,
+            )
+
+    def test_production_validation_errors_do_not_expose_secret_values(self):
+        weak_secret = "too-short-secret-123"
+        with pytest.raises(ValidationError) as exc_info:
+            Settings(
+                ENVIRONMENT="production",
+                SECRET_KEY=weak_secret,
+                POSTGRES_PASSWORD="a-very-strong-production-db-password-1234",
+                BACKEND_CORS_ORIGINS=["https://app.resumematch.ai"],
+                _env_file=None,
+            )
+        assert weak_secret not in str(exc_info.value)
+
     def test_production_valid_configuration_accepted(self):
         valid_secret = "k" * 32
         cfg = Settings(
