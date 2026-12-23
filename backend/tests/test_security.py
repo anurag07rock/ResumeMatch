@@ -140,6 +140,25 @@ class TestTenantOwnership:
 class TestProductionConfigValidation:
     """Tests production security validations, credential requirements, and CORS parsing."""
 
+    @pytest.fixture(autouse=True)
+    def isolate_settings_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Clear Settings-related process env vars so CI/host env never leaks into unit tests."""
+        for var in (
+            "ENVIRONMENT",
+            "SECRET_KEY",
+            "DATABASE_PROFILE",
+            "DATABASE_URL",
+            "POSTGRES_SERVER",
+            "POSTGRES_PORT",
+            "POSTGRES_USER",
+            "POSTGRES_PASSWORD",
+            "POSTGRES_DB",
+            "POSTGRES_TEST_DB",
+            "TEST_DATABASE_URL",
+            "BACKEND_CORS_ORIGINS",
+        ):
+            monkeypatch.delenv(var, raising=False)
+
     def test_development_defaults_allowed(self):
         cfg = Settings(
             ENVIRONMENT="development",
